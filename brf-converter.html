@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BRF Converter Lab - Smart Portals</title>
+  <!-- PDF.js CDN (डिजिटल PDF से टेक्स्ट निकालने के लिए) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 16px;
+      background: #f4f6f9;
+      color: #111;
+    }
+    h1 { font-size: 1.4rem; margin: 0 0 6px; }
+    .note { font-size: 0.9rem; color: #444; margin: 0 0 14px; }
+    .card {
+      background: #fff;
+      padding: 14px;
+      border-radius: 10px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+      margin-bottom: 14px;
+    }
+    label { display: block; font-weight: bold; margin: 10px 0 4px; }
+    select, input[type="file"], textarea, button {
+      width: 100%;
+      font-size: 1rem;
+      padding: 10px;
+      box-sizing: border-box;
+      border-radius: 6px;
+      border: 1px solid #bbb;
+    }
+    textarea { min-height: 150px; margin-top: 6px; }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      background: #0b57d0;
+      color: #fff;
+      border: none;
+      font-weight: bold;
+      margin-top: 10px;
+      cursor: pointer;
+    }
+    button.secondary { background: #1f7a4c; }
+    .status {
+      font-size: 0.92rem;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #eef3fb;
+      color: #0b3c8a;
+    }
+    pre {
+      background: #111;
+      color: #00ff88;
+      padding: 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      font-family: monospace;
+      font-size: 0.95rem;
+      min-height: 100px;
+    }
+    @media (max-width: 520px) {
+      .row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>BRF Converter Lab (PDF + TXT)</h1>
+  <p class="note">डिजिटल PDF (मंगल/Unicode) और .txt फ़ाइल को सीधे मोबाइल ब्राउज़र में BRF में बदलता है। कोई भी फ़ाइल किसी सर्वर पर अपलोड नहीं होती।</p>
+
+  <div class="card">
+    <label for="fileInput">.pdf या .txt फ़ाइल चुनें:</label>
+    <input type="file" id="fileInput" accept=".pdf,.txt,application/pdf,text/plain" aria-label="PDF या TXT फ़ाइल चुनें" />
+    <div id="statusMsg" class="status" role="status" aria-live="polite">फ़ाइल चुनें या नीचे टेक्स्ट पेस्ट करें।</div>
+
+    <label for="textInput">निकाला गया / पेस्ट किया गया टेक्स्ट:</label>
+    <textarea id="textInput" placeholder="यहाँ PDF/TXT का टेक्स्ट दिखेगा या आप खुद लिख/पेस्ट कर सकते हैं..."></textarea>
+
+    <div class="row">
+      <div>
+        <label for="langMode">भाषा मोड:</label>
+        <select id="langMode" aria-label="भाषा मोड चुनें">
+          <option value="mixed">Mixed (Hindi + English)</option>
+          <option value="hi">Hindi Only (Bharati Basic)</option>
+          <option value="en">English Only</option>
+        </select>
+      </div>
+      <div>
+        <label for="gradeMode">ब्रेल ग्रेड:</label>
+        <select id="gradeMode" aria-label="ब्रेल ग्रेड चुनें">
+          <option value="g1">Grade 1 (बिना Contractions)</option>
+          <option value="g2">Grade 2 Basic (English शब्द-संकेत)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="lineWidth">ब्रेल लाइन की चौड़ाई:</label>
+        <select id="lineWidth" aria-label="लाइन की चौड़ाई चुनें">
+          <option value="20">20 Characters (Orbit Reader / छोटा डिस्प्ले)</option>
+          <option value="40" selected>40 Characters (बड़ा डिस्प्ले / एम्बॉसर)</option>
+        </select>
+      </div>
+      <div>
+        <label for="headingMode">हेडिंग सेटिंग:</label>
+        <select id="headingMode" aria-label="हेडिंग सेटिंग चुनें">
+          <option value="auto" selected>Auto Headings (अलग ब्लॉक + खाली लाइन)</option>
+          <option value="plain">साधारण टेक्स्ट (बिना अतिरिक्त लाइन)</option>
+        </select>
+      </div>
+    </div>
+
+    <button id="convertBtn" type="button">1. BRF प्रीव्यू बनाएं</button>
+    <button id="downloadBtn" class="secondary" type="button">2. BRF फ़ाइल डाउनलोड करें (.brf)</button>
+  </div>
+
+  <div class="card">
+    <label for="output">BRF प्रीव्यू (ASCII Braille):</label>
+    <pre id="output" aria-live="polite">यहाँ BRF आउटपुट दिखेगा...</pre>
+  </div>
+
+  <script>
+    // PDF.js worker सेटअप
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    const statusEl = document.getElementById('statusMsg');
+    const textInput = document.getElementById('textInput');
+    const outputEl = document.getElementById('output');
+    let lastBrf = '';
+    let baseFileName = 'smart_portals_output';
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    // बुनियादी Grade 1 हिंदी (भारती ब्रेल) -> ASCII Braille (BRF) मैपिंग
+    const hindiToBrf = {
+      'अ':'A', 'आ':'>', 'इ':'I', 'ई':'9', 'उ':'U', 'ऊ':'\\',
+      'ए':'E', 'ऐ':'/', 'ओ':'O', 'औ':'[',
+      'क':'K', 'ख':'.', 'ग':'G', 'घ':'<', 'ङ':'+',
+      'च':'C', 'छ':'*', 'ज':'J', 'झ':'0', 'ञ':'3',
+      'ट':')', 'ठ':'W', 'ड':'$', 'ढ':'=', 'ण':'#',
+      'त':'T', 'थ':'?', 'द':'D', 'ध':'!', 'न':'N',
+      'प':'P', 'फ':'6', 'ब':'B', 'भ':'"', 'म':'M',
+      'य':'Y', 'र':'R', 'ल':'L', 'व':'V',
+      'श':'%', 'ष':'&', 'स':'S', 'ह':'H',
+      'ा':'>', 'ि':'I', 'ी':'9', 'ु':'U', 'ू':'\\',
+      'े':'E', 'ै':'/', 'ो':'O', 'ौ':'[',
+      'ं':';', '्':'@', '।':'4', '़':','
+    };
+
+    // अंग्रेज़ी Grade 2 के बुनियादी सामान्य शब्द-संकेत (प्रयोग हेतु)
+    const englishG2Words = {
+      'AND': '&',
+      'FOR': '=',
+      'OF': '(',
+      'THE': '!',
+      'WITH': ')',
+      'BUT': 'B',
+      'CAN': 'C',
+      'DO': 'D',
+      'EVERY': 'E',
+      'FROM': 'F',
+      'GO': 'G',
+      'HAVE': 'H',
+      'JUST': 'J',
+      'KNOWLEDGE': 'K',
+      'LIKE': 'L',
+      'MORE': 'M',
+      'NOT': 'N',
+      'PEOPLE': 'P',
+      'QUITE': 'Q',
+      'RATHER': 'R',
+      'SO': 'S',
+      'THAT': 'T',
+      'US': 'U',
+      'VERY': 'V',
+      'WILL': 'W',
+      'IT': 'X',
+      'YOU': 'Y',
+      'AS': 'Z'
+    };
+
+    // फ़ाइल अपलोड (PDF या TXT)
+    document.getElementById('fileInput').addEventListener('change', async function (e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      baseFileName = file.name.replace(/\.(pdf|txt)$/i, '') || 'smart_portals_output';
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+      if (!isPdf) {
+        setStatus('TXT फ़ाइल पढ़ी जा रही है...');
+        const reader = new FileReader();
+        reader.onload = function (evt) {
+          textInput.value = evt.target.result;
+          setStatus('TXT फ़ाइल तैयार है। अब "BRF प्रीव्यू बनाएं" दबाएं।');
+        };
+        reader.onerror = function () {
+          setStatus('TXT फ़ाइल पढ़ने में त्रुटि हुई।');
+        };
+        reader.readAsText(file, 'UTF-8');
+        return;
+      }
+
+      // PDF पढ़ना (PDF.js)
+      if (!window.pdfjsLib) {
+        setStatus('PDF इंजन लोड नहीं हो सका। इंटरनेट कनेक्शन जाँचें।');
+        return;
+      }
+
+      try {
+        setStatus('PDF लोड हो रही है, कृपया प्रतीक्षा करें...');
+        const buffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+        const totalPages = pdf.numPages;
+        const extractedLines = [];
+
+        for (let p = 1; p <= totalPages; p++) {
+          setStatus(`PDF पेज पढ़ा जा रहा है: ${p} / ${totalPages}`);
+          const page = await pdf.getPage(p);
+          const content = await page.getTextContent();
+
+          // Y-coordinate के हिसाब से लाइनें जोड़ना और बड़े फ़ॉन्ट को हेडिंग चिह्नित करना
+          let lastY = null;
+          let lineBuf = '';
+          let maxFontSize = 0;
+
+          for (const item of content.items) {
+            const y = Math.round(item.transform[5]);
+            const fontSize = Math.abs(item.transform[0] || item.height || 10);
+
+            if (lastY !== null && Math.abs(y - lastY) > 5) {
+              const cleaned = lineBuf.trim();
+              if (cleaned) {
+                if (maxFontSize >= 15 && cleaned.length <= 80) {
+                  extractedLines.push('# ' + cleaned);
+                } else {
+                  extractedLines.push(cleaned);
+                }
+              }
+              lineBuf = '';
+              maxFontSize = 0;
+            }
+
+            lineBuf += item.str + ' ';
+            if (fontSize > maxFontSize) maxFontSize = fontSize;
+            lastY = y;
+          }
+
+          const tail = lineBuf.trim();
+          if (tail) {
+            if (maxFontSize >= 15 && tail.length <= 80) {
+              extractedLines.push('# ' + tail);
+            } else {
+              extractedLines.push(tail);
+            }
+          }
+          extractedLines.push(''); // पेज विभाजन
+        }
+
+        const finalText = extractedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        textInput.value = finalText;
+
+        if (!finalText) {
+          setStatus('इस PDF में डिजिटल टेक्स्ट नहीं मिला (शायद यह स्कैन/फ़ोटो वाली PDF है)।');
+        } else {
+          setStatus(`PDF तैयार है (${totalPages} पेज)। अब "BRF प्रीव्यू बनाएं" दबाएं।`);
+        }
+      } catch (err) {
+        console.error(err);
+        setStatus('PDF पढ़ने में दिक्कत आई: ' + (err.message || 'अज्ञात त्रुटि'));
+      }
+    });
+
+    function convertLineToBrf(line, langMode, gradeMode) {
+      let out = '';
+      // शब्दों को तोड़कर Grade 2 (यदि चुना हो) और Hindi मैपिंग लगाना
+      const tokens = line.split(/(\s+)/);
+
+      for (const tok of tokens) {
+        if (/^\s+$/.test(tok)) {
+          out += tok;
+          continue;
+        }
+
+        // केवल अंग्रेज़ी शब्द और Grade 2 चुना हो
+        if ((langMode === 'en' || langMode === 'mixed') && gradeMode === 'g2' && /^[A-Za-z]+$/.test(tok)) {
+          const upper = tok.toUpperCase();
+          if (englishG2Words[upper]) {
+            out += englishG2Words[upper];
+            continue;
+          }
+        }
+
+        let numOpen = false;
+        for (const ch of tok) {
+          if (/[0-9]/.test(ch)) {
+            if (!numOpen) {
+              out += '#';
+              numOpen = true;
+            }
+            const numMap = { '1':'A','2':'B','3':'C','4':'D','5':'E','6':'F','7':'G','8':'H','9':'I','0':'J' };
+            out += numMap[ch];
+            continue;
+          } else {
+            numOpen = false;
+          }
+
+          if ((langMode === 'hi' || langMode === 'mixed') && hindiToBrf[ch]) {
+            out += hindiToBrf[ch];
+          } else if (/[a-zA-Z]/.test(ch)) {
+            out += ch.toUpperCase();
+          } else {
+            out += ch;
+          }
+        }
+      }
+      return out;
+    }
+
+    function buildBrf(rawText, langMode, gradeMode, width, headingMode) {
+      const rawLines = rawText.replace(/\r\n/g, '\n').split('\n');
+      const finalLines = [];
+
+      for (const line of rawLines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          finalLines.push('');
+          continue;
+        }
+
+        const isHeading =
+          headingMode === 'auto' &&
+          (trimmed.startsWith('#') || (trimmed.length <= 28 && !/[।.?!]$/.test(trimmed)));
+
+        const cleanLine = trimmed.replace(/^#+\s*/, '');
+        const converted = convertLineToBrf(cleanLine, langMode, gradeMode);
+
+        const words = converted.split(/\s+/);
+        let current = '';
+
+        for (const word of words) {
+          if ((current + ' ' + word).trim().length <= width) {
+            current = (current + ' ' + word).trim();
+          } else {
+            if (current) finalLines.push(current);
+            if (word.length > width) {
+              for (let i = 0; i < word.length; i += width) {
+                finalLines.push(word.slice(i, i + width));
+              }
+              current = '';
+            } else {
+              current = word;
+            }
+          }
+        }
+        if (current) finalLines.push(current);
+        if (isHeading) finalLines.push('');
+      }
+
+      return finalLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    document.getElementById('convertBtn').addEventListener('click', function () {
+      const raw = textInput.value;
+      if (!raw.trim()) {
+        setStatus('पहले कोई PDF/TXT फ़ाइल चुनें या टेक्स्ट लिखें।');
+        outputEl.textContent = 'कोई टेक्स्ट नहीं मिला।';
+        return;
+      }
+
+      const langMode = document.getElementById('langMode').value;
+      const gradeMode = document.getElementById('gradeMode').value;
+      const width = parseInt(document.getElementById('lineWidth').value, 10);
+      const headingMode = document.getElementById('headingMode').value;
+
+      lastBrf = buildBrf(raw, langMode, gradeMode, width, headingMode);
+      outputEl.textContent = lastBrf;
+      setStatus(`BRF तैयार है (${width} कॉलम, ${gradeMode.toUpperCase()})। अब डाउनलोड कर सकते हैं।`);
+    });
+
+    document.getElementById('downloadBtn').addEventListener('click', function () {
+      if (!lastBrf) {
+        document.getElementById('convertBtn').click();
+      }
+      if (!lastBrf) return;
+
+      const blob = new Blob([lastBrf], { type: 'text/plain;charset=ascii' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseFileName}.brf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setStatus(`"${baseFileName}.brf" डाउनलोड शुरू हो गया है।`);
+    });
+  </script>
+</body>
+</html>
